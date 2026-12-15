@@ -1,0 +1,113 @@
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const root=process.env.TEST_URL || 'http://127.0.0.1:4174';
+const at=Date.parse('2026-12-15T18:00:00Z');
+const owner={uid:'max',email:'maxbye@gmail.com',emailVerified:true};
+const modules={
+ 'firebase-app.js':'export const initializeApp=()=>({});',
+ 'firebase-auth.js':`export const getAuth=()=>window.testAuth;
+ export class GoogleAuthProvider{setCustomParameters(){}}
+ export const onAuthStateChanged=(_,fn)=>{window.testAuthChanged=fn;queueMicrotask(()=>fn(window.testAuth.currentUser));};
+ export const signInWithPopup=async()=>{window.testAuth.currentUser=${JSON.stringify(owner)};await window.testAuthChanged(window.testAuth.currentUser);};
+ export const signOut=async()=>{window.testAuth.currentUser=null;await window.testAuthChanged(null);};`,
+ 'firebase-firestore.js':`export const getFirestore=()=>({}),doc=(_,a,b)=>[a,b],serverTimestamp=()=>0,deleteField=()=>undefined;
+ const snapshot=async ref=>{const result=await window.testRead(ref);if(result.denied)throw {code:'permission-denied'};return {data:()=>result.data,version:result.version,metadata:{fromCache:false,hasPendingWrites:false}};};
+ export const getDocFromServer=snapshot;
+ const callbacks=new Map();window.testRefresh=async()=>{for(const [ref,fn]of callbacks)fn(await snapshot(ref));};
+ export const onSnapshot=(ref,opts,fn)=>{callbacks.set(ref,fn);return()=>callbacks.delete(ref);};
+ export const runTransaction=async(_,fn)=>{for(let attempt=0;attempt<10;attempt++){let saved,patch,ref;await fn({get:async target=>{ref=target;saved=await snapshot(target);return saved;},set:(target,value)=>{ref=target;patch=value;},update:()=>{}});if(!patch)return;const result=await window.testCommit({version:saved.version,patch,ref});if(result.denied)throw {code:'permission-denied'};if(result.saved)return;}throw Error('Conflict');};`
+};
+const merge=(a,b)=>{for(const[k,v]of Object.entries(b)){if(v&&typeof v==='object'&&!Array.isArray(v))a[k]=merge(a[k]||{},v);else a[k]=v;}return a;};
+function database(){return {data:{stamps:{kanji:{'2026-12-15':true}},dailyCounts:{'2026-12-15':{kanji:8}},capsules:{bestStreak:7}},version:0,writes:0,denied:false,failConfirmation:false,denyReadOnce:false};}
+async function setup(browser,db,{user=owner,weatherFails=false,path='/solar/',timezone='Europe/London'}={}){
+ const context=await browser.newContext({viewport:{width:390,height:844},timezoneId:timezone});
+ await context.exposeBinding('testRead',(_,[collection,id])=>{
+  if(db.denyReadOnce){db.denyReadOnce=false;return {denied:true};}
+  return {data:collection==='sharedTodos'?{items:[]}:id==='diary'?{}:structuredClone(db.data),version:db.version};
+ });
+ await context.exposeBinding('testCommit',(_,{version,patch})=>{
+  if(db.denied)return {denied:true};if(version!==db.version)return {saved:false};
+  merge(db.data,structuredClone(patch));db.version++;db.writes++;
+  if(db.failConfirmation){db.failConfirmation=false;db.denyReadOnce=true;}
+  return {saved:true};
+ });
+ await context.addInitScript(user=>window.testAuth={currentUser:user},user);
+ await context.route('https://www.gstatic.com/firebasejs/**',r=>r.fulfill({contentType:'text/javascript',body:modules[r.request().url().split('/').pop()]||''}));
+ await context.route('https://api.open-meteo.com/**',r=>weatherFails?r.fulfill({status:503,body:'Unavailable'}):r.fulfill({contentType:'application/json',body:JSON.stringify({current:{time:at/1000,interval:900,temperature_2m:15.5,weather_code:63,cloud_cover:100,precipitation:.9}})}));
+ const page=await context.newPage(),errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.clock.setFixedTime(new Date(at));
+ await page.goto(root+path,{waitUntil:'domcontentloaded'});
+ if(path==='/solar/')await page.waitForFunction(()=>document.querySelector('#save-session').textContent!=='Connecting…'&&document.querySelector('#cloud-status').textContent!=='Connecting…');
+ return {page,context,errors};
+}
+async function submit(page,percent,preset='120'){
+ await page.fill('#charge',String(percent));await page.click(`[data-minutes="${preset}"]`);await page.click('#save-session');
+ await page.waitForFunction(()=>document.querySelector('#save-status').textContent==='Saved to calendar.');
+}
+(async()=>{
+ const browser=await chromium.launch({headless:true});fs.mkdirSync('.checks',{recursive:true});
+ try{
+  const db=database(),app=await setup(browser,db),p=app.page;
+  await p.waitForFunction(()=>document.querySelector('#weather-condition').textContent==='Overcast · Rain');
+  assert.match(await p.locator('#weather-detail').textContent(),/100% cloud/);assert.equal(db.writes,0);
+  await p.fill('#charge','20');await p.click('#save-session');
+  assert.equal(db.writes,0);assert.match(await p.locator('#minutes').evaluate(n=>n.validationMessage),/exposure/);
+  await submit(p,20);
+  assert.equal(db.writes,1);assert.equal(db.data.dailyCounts['2026-12-15'].solarMinutes,120);
+  assert.equal(db.data.dailyCounts['2026-12-15'].solarPercent,20);
+  assert.equal(Object.values(db.data.solarSessions)[0].weather.cloud,100);
+  assert.equal(db.data.dailyCounts['2026-12-15'].kanji,8);assert.equal(db.data.capsules.bestStreak,7);
+  const other=await setup(browser,db);
+  await submit(other.page,15,'30');await p.evaluate(()=>window.testRefresh());
+  assert.equal(await p.locator('#today-charge').textContent(),'35%');assert.match(await p.locator('#today-duration').textContent(),/2 h 30 min · 2 sessions/);
+  // Concurrent writes from different devices must both survive transaction retries.
+  await Promise.all([submit(p,80,'60'),submit(other.page,10,'30')]);
+  assert.equal(db.data.dailyCounts['2026-12-15'].solarPercent,125);assert.equal(db.data.dailyCounts['2026-12-15'].solarSessions,4);
+  for(const width of [320,390,768,1280]){
+   await p.setViewportSize({width,height:844});assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   assert.equal(await p.locator('#charge').getAttribute('inputmode'),'numeric');
+   assert.ok((await p.locator('#save-session').boundingBox()).height>=48);
+  }
+  await p.setViewportSize({width:390,height:844});await p.screenshot({path:'.checks/solar-mobile.png',fullPage:true});
+  await p.reload();await p.waitForFunction(()=>document.querySelector('#today-charge').textContent==='125%');assert.equal(db.writes,4);
+  const cal=await setup(browser,db,{user:null,path:'/cal/'}),c=cal.page,cell=c.locator('[data-date="2026-12-15"]');
+  await cell.locator('.stamp-solar').waitFor();
+  assert.equal(await cell.locator('.stamp-solar').count(),1);assert.match(await cell.getAttribute('aria-label'),/125% charge · 4 h/);
+  assert.equal(await cell.locator('.stamp-detail').count(),0);
+  const todoBox=await c.getByRole('link',{name:'Todos',exact:true}).boundingBox(),solarBox=await c.getByRole('link',{name:'Solar',exact:true}).boundingBox();
+  assert.equal(todoBox.y,solarBox.y);assert.ok(solarBox.x>todoBox.x);
+  await c.click('#week-view');assert.match(await cell.textContent(),/125% charge · 4 h/);
+  await cell.locator('.journal-day').click();assert.match(await c.locator('#journal-stamps').textContent(),/125% charge · 4 h/);
+  await c.click('#journal-close');await c.screenshot({path:'.checks/solar-calendar-mobile.png',fullPage:true});
+  assert.equal(await c.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.deepEqual([...app.errors,...other.errors,...cal.errors],[]);
+  await app.context.close();await other.context.close();await cal.context.close();
+  console.log('PASS: mobile form, weather snapshot, cumulative sessions above 100%, concurrent devices, reload, preserved stamps/counts/capsules, calendar month/week/day and shortcut placement.');
+
+  const failed=database(),retry=await setup(browser,failed);failed.denied=true;
+  await retry.page.fill('#charge','20');await retry.page.click('[data-minutes="120"]');await retry.page.click('#save-session');
+  await retry.page.waitForFunction(()=>document.querySelector('#save-session').textContent==='Retry session');
+  assert.equal(failed.writes,0);assert.equal(await retry.page.locator('#today-charge').textContent(),'0%');
+  assert.ok(await retry.page.evaluate(()=>localStorage.getItem('solar-pending-session-v1')));
+  failed.denied=false;await retry.page.click('#save-session');await retry.page.waitForFunction(()=>document.querySelector('#save-status').textContent==='Saved to calendar.');
+  assert.equal(failed.writes,1);await retry.context.close();
+
+  const ambiguous=database();ambiguous.failConfirmation=true;
+  const recovered=await setup(browser,ambiguous);await recovered.page.fill('#charge','20');await recovered.page.click('[data-minutes="120"]');await recovered.page.click('#save-session');
+  await recovered.page.waitForFunction(()=>document.querySelector('#save-session').textContent==='Retry session');assert.equal(ambiguous.writes,1);
+  await recovered.page.reload();await recovered.page.waitForFunction(()=>document.querySelector('#save-status').textContent==='Saved to calendar.');
+  assert.equal(ambiguous.writes,1);assert.equal(ambiguous.data.dailyCounts['2026-12-15'].solarPercent,20);
+  assert.equal(await recovered.page.evaluate(()=>localStorage.getItem('solar-pending-session-v1')),null);await recovered.context.close();
+  console.log('PASS: denied writes preserve the pending form, ambiguous confirmations survive reload, and retry never duplicates a saved session.');
+
+  const signedOut=database(),guest=await setup(browser,signedOut,{user:null,weatherFails:true});
+  await guest.page.waitForFunction(()=>document.querySelector('#weather-condition').textContent==='Weather unavailable');
+  assert.equal(signedOut.writes,0);assert.equal(await guest.page.locator('#save-session').textContent(),'Sign in to save');
+  await submit(guest.page,0,'30');assert.equal(signedOut.writes,1);assert.equal(Object.values(signedOut.data.solarSessions)[0].weather,null);
+  await guest.context.setOffline(true);assert.equal(await guest.page.locator('#save-session').isDisabled(),true);
+  assert.equal(signedOut.data.stamps.solar['2026-12-15'],true);assert.deepEqual(guest.errors,[]);await guest.context.close();
+  console.log('PASS: sign-in preserves typed values, weather failures do not block logging, zero-gain sessions stamp, and offline submissions are blocked.');
+ }finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});
