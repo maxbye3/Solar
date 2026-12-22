@@ -8,10 +8,19 @@
   <link rel="icon" href="assets/solar.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css?v=1">
   <script type="module" src="app.js?v=1"></script>
+<link rel="stylesheet" href="app-switcher.css">
 </head>
 <body>
+  <nav class="app-switcher" aria-label="Apps">
+    <a href="https://maxbye3.github.io/Todos/" aria-label="Todos" title="Todos"><svg aria-hidden="true"><use href="app-switcher.svg#todos"></use></svg></a>
+    <a href="https://maxbye.co/cal/" aria-label="Calendar" title="Calendar"><svg aria-hidden="true"><use href="app-switcher.svg#cal"></use></svg></a>
+    <a href="https://maxbye.co/pomodoro/" aria-label="Pomodoro" title="Pomodoro"><svg aria-hidden="true"><use href="app-switcher.svg#pomodoro"></use></svg></a>
+    <a href="https://maxbye.co/health/" aria-label="Health" title="Health"><svg aria-hidden="true"><use href="app-switcher.svg#health"></use></svg></a>
+    <a href="https://maxbye.co/japanese/" aria-label="Japanese" title="Japanese"><svg aria-hidden="true"><use href="app-switcher.svg#japanese"></use></svg></a>
+  </nav>
+
   <main class="shell">
-    <header><h1><img src="assets/solar.svg" alt="" width="36" height="36">Solar</h1><a class="calendar-link" href="/cal/" aria-label="Calendar" title="Calendar"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 2v6m10-6v6M3 11h18m-13 4h2m4 0h2m-8 3h2"/></svg></a></header>
+    <h1><img src="assets/solar.svg" alt="" width="36" height="36">Solar</h1>
     <section class="weather-card" aria-label="Washington, DC weather">
       <div class="section-heading"><h2>Washington, DC</h2><button id="refresh-weather" class="icon-button" type="button" aria-label="Refresh weather" title="Refresh weather">↻</button></div>
       <p id="weather-condition" class="weather-condition" role="status">Loading weather…</p>

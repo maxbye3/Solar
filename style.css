@@ -7,11 +7,10 @@ button { cursor:pointer; }
 button:disabled { cursor:default; opacity:.6; }
 button:focus-visible,a:focus-visible,input:focus-visible { outline:3px solid #e5b24d; outline-offset:3px; }
 .shell { width:min(100% - 32px,480px); margin:auto; padding:24px 0 max(20px,env(safe-area-inset-bottom)); }
-header,.section-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; min-width:0; }
-header { margin-bottom:20px; }
-h1 { display:flex; align-items:center; gap:10px; margin:0; font-size:28px; letter-spacing:-1px; }
+.section-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; min-width:0; }
+h1 { display:flex; align-items:center; gap:10px; margin:0 0 20px; font-size:28px; letter-spacing:-1px; }
 h2 { margin:0; font-size:17px; letter-spacing:-.3px; }
-.calendar-link,.icon-button { display:grid; place-items:center; width:44px; height:44px; flex-shrink:0; border:1px solid var(--line); border-radius:10px; color:var(--teal-dark); background:white; text-decoration:none; }
+.icon-button { display:grid; place-items:center; width:44px; height:44px; flex-shrink:0; border:1px solid var(--line); border-radius:10px; color:var(--teal-dark); background:white; text-decoration:none; }
 .icon-button { border:0; font-size:25px; background:transparent; }
 .weather-card,.form-card,.today-card { border:1px solid var(--line); border-radius:16px; padding:20px; margin-bottom:16px; background:white; min-width:0; }
 .weather-card { background:#edf5f3; border-color:#d6e8e2; }
