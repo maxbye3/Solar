@@ -42,8 +42,15 @@ async function setup(browser,db,{user=owner,weatherFails=false,path='/solar/',ti
  if(path==='/solar/')await page.waitForFunction(()=>document.querySelector('#save-session').textContent!=='Connecting…'&&document.querySelector('#cloud-status').textContent!=='Connecting…');
  return {page,context,errors};
 }
-async function submit(page,percent,preset='120'){
- await page.fill('#charge',String(percent));await page.click(`[data-minutes="${preset}"]`);await page.click('#save-session');
+async function fillSession(page, percent, minutes = 120) {
+ await page.fill('#charge', String(percent));
+ const start = new Date(Date.UTC(2026, 11, 15, 13, -minutes));
+ await page.fill('#start-time', start.toISOString().slice(11, 16));
+ await page.fill('#finish-time', '13:00');
+}
+async function submit(page, percent, minutes) {
+ await fillSession(page, percent, minutes);
+ await page.click('#save-session');
  await page.waitForFunction(()=>document.querySelector('#save-status').textContent==='Saved to calendar.');
 }
 (async()=>{
@@ -52,18 +59,24 @@ async function submit(page,percent,preset='120'){
   const db=database(),app=await setup(browser,db),p=app.page;
   await p.waitForFunction(()=>document.querySelector('#weather-condition').textContent==='Overcast · Rain');
   assert.match(await p.locator('#weather-detail').textContent(),/100% cloud/);assert.equal(db.writes,0);
-  await p.fill('#charge','20');await p.click('#save-session');
-  assert.equal(db.writes,0);assert.match(await p.locator('#minutes').evaluate(n=>n.validationMessage),/exposure/);
+  await fillSession(p, 20, 0);
+  await p.click('#save-session');
+  assert.equal(db.writes, 0);
+  assert.match(await p.locator('#finish-time').evaluate(n=>n.validationMessage), /exposure/);
   await submit(p,20);
   assert.equal(db.writes,1);assert.equal(db.data.dailyCounts['2026-12-15'].solarMinutes,120);
   assert.equal(db.data.dailyCounts['2026-12-15'].solarPercent,20);
-  assert.equal(Object.values(db.data.solarSessions)[0].weather.cloud,100);
+  const [saved] = Object.values(db.data.solarSessions);
+  assert.equal(saved.weather.cloud, 100);
+  assert.equal(saved.startedAt, Date.parse('2026-12-15T16:00:00Z'));
+  assert.equal(saved.completedAt, at);
+  assert.equal(await p.locator('#sessions li span').textContent(), '11:00 AM–1:00 PM');
   assert.equal(db.data.dailyCounts['2026-12-15'].kanji,8);assert.equal(db.data.capsules.bestStreak,7);
   const other=await setup(browser,db);
-  await submit(other.page,15,'30');await p.evaluate(()=>window.testRefresh());
+  await submit(other.page,15,30);await p.evaluate(()=>window.testRefresh());
   assert.equal(await p.locator('#today-charge').textContent(),'35%');assert.match(await p.locator('#today-duration').textContent(),/2 h 30 min · 2 sessions/);
   // Concurrent writes from different devices must both survive transaction retries.
-  await Promise.all([submit(p,80,'60'),submit(other.page,10,'30')]);
+  await Promise.all([submit(p,80,60),submit(other.page,10,30)]);
   assert.equal(db.data.dailyCounts['2026-12-15'].solarPercent,125);assert.equal(db.data.dailyCounts['2026-12-15'].solarSessions,4);
   for(const width of [320,390,768,1280]){
    await p.setViewportSize({width,height:844});assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
@@ -87,7 +100,7 @@ async function submit(page,percent,preset='120'){
   console.log('PASS: mobile form, weather snapshot, cumulative sessions above 100%, concurrent devices, reload, preserved stamps/counts/capsules, calendar month/week/day and shortcut placement.');
 
   const failed=database(),retry=await setup(browser,failed);failed.denied=true;
-  await retry.page.fill('#charge','20');await retry.page.click('[data-minutes="120"]');await retry.page.click('#save-session');
+  await fillSession(retry.page, 20);await retry.page.click('#save-session');
   await retry.page.waitForFunction(()=>document.querySelector('#save-session').textContent==='Retry session');
   assert.equal(failed.writes,0);assert.equal(await retry.page.locator('#today-charge').textContent(),'0%');
   assert.ok(await retry.page.evaluate(()=>localStorage.getItem('solar-pending-session-v1')));
@@ -95,7 +108,7 @@ async function submit(page,percent,preset='120'){
   assert.equal(failed.writes,1);await retry.context.close();
 
   const ambiguous=database();ambiguous.failConfirmation=true;
-  const recovered=await setup(browser,ambiguous);await recovered.page.fill('#charge','20');await recovered.page.click('[data-minutes="120"]');await recovered.page.click('#save-session');
+  const recovered=await setup(browser,ambiguous);await fillSession(recovered.page, 20);await recovered.page.click('#save-session');
   await recovered.page.waitForFunction(()=>document.querySelector('#save-session').textContent==='Retry session');assert.equal(ambiguous.writes,1);
   await recovered.page.reload();await recovered.page.waitForFunction(()=>document.querySelector('#save-status').textContent==='Saved to calendar.');
   assert.equal(ambiguous.writes,1);assert.equal(ambiguous.data.dailyCounts['2026-12-15'].solarPercent,20);
@@ -105,7 +118,7 @@ async function submit(page,percent,preset='120'){
   const signedOut=database(),guest=await setup(browser,signedOut,{user:null,weatherFails:true});
   await guest.page.waitForFunction(()=>document.querySelector('#weather-condition').textContent==='Weather unavailable');
   assert.equal(signedOut.writes,0);assert.equal(await guest.page.locator('#save-session').textContent(),'Sign in to save');
-  await submit(guest.page,0,'30');assert.equal(signedOut.writes,1);assert.equal(Object.values(signedOut.data.solarSessions)[0].weather,null);
+  await submit(guest.page,0,30);assert.equal(signedOut.writes,1);assert.equal(Object.values(signedOut.data.solarSessions)[0].weather,null);
   await guest.context.setOffline(true);assert.equal(await guest.page.locator('#save-session').isDisabled(),true);
   assert.equal(signedOut.data.stamps.solar['2026-12-15'],true);assert.deepEqual(guest.errors,[]);await guest.context.close();
   console.log('PASS: sign-in preserves typed values, weather failures do not block logging, zero-gain sessions stamp, and offline submissions are blocked.');

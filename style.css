@@ -27,12 +27,9 @@ input { width:100%; min-width:0; color:var(--ink); border:1px solid var(--line);
 .charge-field>span { position:absolute; right:20px; top:20px; font-size:30px; color:var(--muted); pointer-events:none; }
 fieldset { margin:24px 0; padding:0; border:0; min-width:0; }
 legend { padding:0; margin-bottom:8px; }
-.duration-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-.duration-fields label { min-width:0; }
-.duration-fields span { display:block; margin:6px 0 0 2px; font-size:12px; font-weight:400; color:var(--muted); }
-.presets { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:14px; }
-.presets button { min-width:0; min-height:44px; border:1px solid var(--line); border-radius:8px; background:white; color:var(--ink); font-weight:700; }
-.presets button[aria-pressed="true"] { border-color:var(--teal); color:var(--teal-dark); background:#e2f3ee; }
+.time-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.time-fields label { min-width:0; }
+.time-fields input { display:block; margin-top:6px; min-height:48px; padding:8px; font-size:16px; }
 .primary { width:100%; min-height:56px; border:0; border-radius:10px; background:var(--teal); color:white; font-size:17px; font-weight:700; }
 #save-status { margin:12px 0 0; color:var(--teal-dark); font-size:13px; line-height:1.5; }
 #save-status:empty { display:none; }

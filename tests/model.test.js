@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dcDate, sessionPatch, validSession, weatherSnapshot, weatherLabel } from '../model.js';
+import { dcDate, exposureTimes, sessionPatch, validSession, weatherSnapshot, weatherLabel } from '../model.js';
 const session = (id = 'one', percent = 20, minutes = 120) => ({ id, percent, minutes, date:'2026-12-15', completedAt:Date.parse('2026-12-15T18:00:00Z'), weather:null });
 function merge(target, patch) {
   for (const [key, value] of Object.entries(patch || {})) {
@@ -47,4 +47,25 @@ test('weather retains the actual observation, labels overcast rain, and rejects 
   assert.throws(() => weatherSnapshot(response,now+31*60000));
   assert.throws(() => weatherSnapshot({current:{...response.current,cloud_cover:null}},now));
   assert.equal(weatherLabel(null),'Weather unavailable');
+});
+
+test('clock times preserve exact minutes and use the DC finish date for overnight sessions', () => {
+  const now = Date.parse('2026-12-16T06:00:00Z');
+  assert.deepEqual(exposureTimes('23:47', '00:13', now), {
+    startedAt: Date.parse('2026-12-16T04:47:00Z'),
+    completedAt: Date.parse('2026-12-16T05:13:00Z'),
+    date: '2026-12-16',
+    minutes: 26,
+  });
+  assert.equal(exposureTimes('16:12', '16:45', now).date, '2026-12-15');
+  assert.equal(exposureTimes('00:10', '00:10', now), null);
+  assert.equal(exposureTimes('', '00:10', now), null);
+});
+
+test('elapsed minutes account for DC daylight saving transitions', () => {
+  const spring = Date.parse('2026-03-08T09:00:00Z');
+  assert.equal(exposureTimes('01:45', '03:15', spring).minutes, 30);
+  assert.equal(exposureTimes('02:30', '03:15', spring), null);
+  const fall = Date.parse('2026-11-01T09:00:00Z');
+  assert.equal(exposureTimes('00:45', '01:15', fall).minutes, 90);
 });

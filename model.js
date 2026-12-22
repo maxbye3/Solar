@@ -4,11 +4,53 @@ export function dcDate(at = Date.now()) {
   const get = key => parts.find(part => part.type === key).value;
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
+const minute = 60_000;
+const day = 1440 * minute;
+const clock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: TIMEZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+export function dcClock(at) {
+  return clock.format(at);
+}
+
+function previousDate(date) {
+  return new Date(Date.parse(date) - day).toISOString().slice(0, 10);
+}
+
+function clockInstants(date, value) {
+  const wallTime = Date.parse(`${date}T${value}Z`);
+  // Check the offsets on both sides of the date to cover DST transitions.
+  return [...new Set([wallTime - day, wallTime + day].map(sample => {
+    const wallSample = Date.parse(`${dcDate(sample)}T${dcClock(sample)}Z`);
+    return wallTime + sample - wallSample;
+  }))].filter(at => dcDate(at) === date && dcClock(at) === value).sort((a, b) => b - a);
+}
+
+export function exposureTimes(start, finish, now = Date.now()) {
+  const clockValue = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (!clockValue.test(start) || !clockValue.test(finish) || start === finish) return null;
+  const today = dcDate(now);
+  const todayFinishes = clockInstants(today, finish);
+  const completedAt = todayFinishes.find(at => at <= now)
+    ?? (finish > dcClock(now) ? clockInstants(previousDate(today), finish)[0] : undefined);
+  if (completedAt === undefined) return null;
+
+  const date = dcDate(completedAt);
+  const startDate = start > finish ? previousDate(date) : date;
+  const startedAt = clockInstants(date, start).find(at => at < completedAt)
+    ?? (startDate !== date ? clockInstants(startDate, start)[0] : undefined);
+  const minutes = (completedAt - startedAt) / minute;
+  return minutes > 0 && minutes <= 1440 ? { startedAt, completedAt, date, minutes } : null;
+}
+
 export function validSession(session) {
   return session && typeof session.id === 'string' && /^[\w-]{1,80}$/.test(session.id) && Number.isSafeInteger(session.completedAt) && session.completedAt > 0
     && session.date === dcDate(session.completedAt)
     && Number.isInteger(session.percent) && session.percent >= 0 && session.percent <= 100
-    && Number.isInteger(session.minutes) && session.minutes > 0 && session.minutes <= 1440;
+    && Number.isInteger(session.minutes) && session.minutes > 0 && session.minutes <= 1440
+    && (session.startedAt === undefined || (Number.isSafeInteger(session.startedAt) && session.startedAt > 0
+      && session.completedAt - session.startedAt === session.minutes * minute));
 }
 export function daySessions(data, date) {
   return Object.values(data.solarSessions || {}).filter(session => validSession(session) && session.date === date)
@@ -18,7 +60,7 @@ export function sessionPatch(data, session) {
   if (!validSession(session)) throw new Error('Invalid charging session.');
   const existing = data.solarSessions?.[session.id];
   if (existing) {
-    if (['date', 'completedAt', 'percent', 'minutes'].some(key => existing[key] !== session[key])) throw new Error('Session changed.');
+    if (['date', 'startedAt', 'completedAt', 'percent', 'minutes'].some(key => existing[key] !== session[key])) throw new Error('Session changed.');
     return null;
   }
   const sessions = [...daySessions(data, session.date), session];

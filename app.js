@@ -1,4 +1,4 @@
-import { dcDate, daySessions, duration, weatherLabel, weatherSnapshot, validSession, TIMEZONE } from './model.js';
+import { dcClock, dcDate, exposureTimes, daySessions, duration, weatherLabel, weatherSnapshot, validSession, TIMEZONE } from './model.js';
 
 const $ = id => document.getElementById(id);
 const pendingKey = 'solar-pending-session-v1';
@@ -14,7 +14,7 @@ function renderControls() {
   $('owner-login').textContent = state.signedIn ? 'sign out' : 'I am max';
   $('owner-login').disabled = saving || state.busy || !cloud;
   $('cloud-status').textContent = state.message;
-  for (const input of document.querySelectorAll('#session-form input, [data-minutes]')) input.disabled = saving || Boolean(pending);
+  for (const input of document.querySelectorAll('#session-form input')) input.disabled = saving || Boolean(pending);
 }
 function renderData() {
   const today = dcDate(), sessions = daySessions(data, today);
@@ -25,7 +25,8 @@ function renderData() {
   $('sessions').replaceChildren(...sessions.map(session => {
     const li = document.createElement('li'), value = document.createElement('strong'), stamp = document.createElement('span'), detail = document.createElement('small');
     value.textContent = `${session.percent}% · ${duration(session.minutes)}`;
-    stamp.textContent = time(session.completedAt);
+    stamp.textContent = session.startedAt === undefined
+      ? time(session.completedAt) : `${time(session.startedAt)}–${time(session.completedAt)}`;
     detail.textContent = session.weather ? `${weatherLabel(session.weather)} · ${session.weather.cloud}% cloud` : 'Weather unavailable';
     li.append(value, stamp, detail); return li;
   }));
@@ -33,8 +34,8 @@ function renderData() {
 function restorePending() {
   if (!pending) return;
   $('charge').value = pending.percent;
-  $('hours').value = Math.floor(pending.minutes / 60);
-  $('minutes').value = pending.minutes % 60;
+  $('start-time').value = dcClock(pending.startedAt ?? pending.completedAt - pending.minutes * 60_000);
+  $('finish-time').value = dcClock(pending.completedAt);
   $('save-status').textContent = 'Session awaiting confirmation.';
 }
 async function savePending() {
@@ -44,30 +45,28 @@ async function savePending() {
     if (await cloud.save(pending)) {
       pending = undefined;
       try { localStorage.removeItem(pendingKey); } catch { /* A server-confirmed session remains idempotent on retry. */ }
-      $('session-form').reset(); updatePresets();
+      $('session-form').reset();
       $('save-status').textContent = 'Saved to calendar.';
     } else $('save-status').textContent = 'Session kept. Retry to confirm the save.';
   } finally { saving = false; renderControls(); }
 }
-function updatePresets() {
-  const minutes = Number($('hours').value) * 60 + Number($('minutes').value);
-  for (const button of document.querySelectorAll('[data-minutes]')) button.setAttribute('aria-pressed', String(Number(button.dataset.minutes) === minutes));
-  $('minutes').setCustomValidity('');
+for (const input of [$('start-time'), $('finish-time')]) {
+  input.addEventListener('input', () => $('finish-time').setCustomValidity(''));
 }
-for (const button of document.querySelectorAll('[data-minutes]')) button.addEventListener('click', () => {
-  const minutes = Number(button.dataset.minutes);
-  $('hours').value = Math.floor(minutes / 60); $('minutes').value = minutes % 60; updatePresets();
-});
-for (const input of [$('hours'), $('minutes')]) input.addEventListener('input', updatePresets);
 $('session-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (!cloud || saving) return;
   if (!pending) {
-    const minutes = Number($('hours').value) * 60 + Number($('minutes').value);
-    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) { $('minutes').setCustomValidity('Enter an exposure from 1 minute to 24 hours.'); $('minutes').reportValidity(); return; }
-    const completedAt = Date.now();
-    pending = { id: crypto.randomUUID(), completedAt, date: dcDate(completedAt), percent: Number($('charge').value), minutes,
-      weather: weather && Math.abs(completedAt - weather.observedAt) <= 30 * 60000 ? { ...weather } : null };
+    const now = Date.now();
+    const finish = $('finish-time');
+    const exposure = exposureTimes($('start-time').value, finish.value, now);
+    if (!exposure) {
+      finish.setCustomValidity('Enter different, valid start and finish times for an exposure up to 24 hours.');
+      finish.reportValidity();
+      return;
+    }
+    pending = { id: crypto.randomUUID(), ...exposure, percent: Number($('charge').value),
+      weather: weather && Math.abs(now - weather.observedAt) <= 30 * 60000 ? { ...weather } : null };
     try { localStorage.setItem(pendingKey, JSON.stringify(pending)); } catch { /* The open form still retains the pending session. */ }
   }
   renderControls();
