@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#34495e">
   <title>Solar</title>
   <link rel="icon" href="assets/solar.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=2">
-  <script type="module" src="app.js?v=2"></script>
+  <link rel="stylesheet" href="style.css?v=3">
+  <script type="module" src="app.js?v=3"></script>
 <link rel="stylesheet" href="app-switcher.css">
 </head>
 <body>
@@ -33,7 +33,7 @@
         <label for="charge">Charge gained</label>
         <div class="charge-field"><input id="charge" name="charge" type="number" inputmode="numeric" min="0" max="100" step="1" placeholder="0" required><span aria-hidden="true">%</span></div>
         <fieldset>
-          <legend>Exposure (DC time)</legend>
+          <legend>Exposure (local time)</legend>
           <div class="time-fields">
             <label for="start-time">Start time<input id="start-time" name="start-time" type="time" required></label>
             <label for="finish-time">Finish time<input id="finish-time" name="finish-time" type="time" required></label>
@@ -47,7 +47,7 @@
       </form>
     </section>
     <section id="today-card" class="today-card" aria-labelledby="today-title" hidden>
-      <div class="section-heading"><h2 id="today-title">Today</h2><span id="today-date" class="muted"></span></div>
+      <div class="section-heading"><h2 id="today-title">Today</h2><input id="session-date" type="date" aria-label="Session date"></div>
       <div class="total"><strong id="today-charge">0%</strong><span id="today-duration"></span></div>
       <ul id="sessions"></ul>
     </section>

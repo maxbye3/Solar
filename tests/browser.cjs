@@ -25,7 +25,7 @@ const modules={
 };
 const merge=(a,b)=>{for(const[k,v]of Object.entries(b)){if(v&&typeof v==='object'&&!Array.isArray(v))a[k]=merge(a[k]||{},v);else a[k]=v;}return a;};
 function database(){return {data:{stamps:{kanji:{'2026-12-15':true}},dailyCounts:{'2026-12-15':{kanji:8}},capsules:{bestStreak:7}},version:0,writes:0,denied:false,failConfirmation:false,denyReadOnce:false};}
-async function setup(browser,db,{user=owner,weatherFails=false,path='/solar/',timezone='Europe/London'}={}){
+async function setup(browser,db,{user=owner,weatherFails=false,path='/solar/',timezone='America/New_York'}={}){
  const context=await browser.newContext({viewport:{width:390,height:844},timezoneId:timezone});
  const weatherRequests=[];
  await context.exposeBinding('testRead',(_,[collection,id])=>{
@@ -118,6 +118,25 @@ async function submit(page, percent, minutes) {
   assert.deepEqual([...app.errors,...other.errors,...cal.errors],[]);
   await app.context.close();await other.context.close();await cal.context.close();
   console.log('PASS: mobile form, weather snapshot, cumulative sessions above 100%, concurrent devices, reload, preserved stamps/counts/capsules, calendar month/week/day and shortcut placement.');
+
+  const travelDb=database();
+  travelDb.data.solarSessions={previous:{id:'previous',date:'2026-12-14',completedAt:at-86400_000,percent:10,minutes:20}};
+  const travel=await setup(browser,travelDb,{timezone:'Africa/Johannesburg'});
+  assert.equal(await travel.page.locator('#session-date').inputValue(),'2026-12-14');
+  assert.equal(await travel.page.locator('#today-charge').textContent(),'10%');
+  await travel.page.fill('#charge','25');
+  await travel.page.fill('#start-time','18:00');
+  await travel.page.fill('#finish-time','19:00');
+  await travel.page.click('#save-session');
+  await travel.page.waitForFunction(()=>document.querySelector('#save-status').textContent==='Saved to calendar.');
+  const newSession=Object.values(travelDb.data.solarSessions).find(item=>item.id!=='previous');
+  assert.equal(newSession.completedAt,Date.parse('2026-12-15T17:00:00Z'));
+  assert.equal(await travel.page.locator('#session-date').inputValue(),'2026-12-15');
+  assert.equal(await travel.page.locator('#today-charge').textContent(),'25%');
+  await travel.page.fill('#session-date','2026-12-14');
+  assert.equal(await travel.page.locator('#today-charge').textContent(),'10%');
+  await travel.context.close();
+  console.log('PASS: a Cape Town session appears on its local finish date and earlier sessions remain visible.');
 
   const failed=database(),retry=await setup(browser,failed);failed.denied=true;
   await retry.page.fill('#description','Panel tilted toward the sun');

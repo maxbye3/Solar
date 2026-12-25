@@ -1,47 +1,49 @@
 export const TIMEZONE = 'America/New_York';
-export function dcDate(at = Date.now()) {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(at);
+export function dateAt(at, timeZone) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(at);
   const get = key => parts.find(part => part.type === key).value;
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
+export function dcDate(at = Date.now()) {
+  return dateAt(at, TIMEZONE);
+}
 const minute = 60_000;
 const day = 1440 * minute;
-const clock = new Intl.DateTimeFormat('en-GB', {
-  timeZone: TIMEZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-});
 
-export function dcClock(at) {
-  return clock.format(at);
+export function clockAt(at, timeZone) {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(at);
 }
 
 function previousDate(date) {
   return new Date(Date.parse(date) - day).toISOString().slice(0, 10);
 }
 
-function clockInstants(date, value) {
+function clockInstants(date, value, timeZone) {
   const wallTime = Date.parse(`${date}T${value}Z`);
   // Check the offsets on both sides of the date to cover DST transitions.
   return [...new Set([wallTime - day, wallTime + day].map(sample => {
-    const wallSample = Date.parse(`${dcDate(sample)}T${dcClock(sample)}Z`);
+    const wallSample = Date.parse(`${dateAt(sample, timeZone)}T${clockAt(sample, timeZone)}Z`);
     return wallTime + sample - wallSample;
-  }))].filter(at => dcDate(at) === date && dcClock(at) === value).sort((a, b) => b - a);
+  }))].filter(at => dateAt(at, timeZone) === date && clockAt(at, timeZone) === value).sort((a, b) => b - a);
 }
 
-export function exposureTimes(start, finish, now = Date.now()) {
+export function exposureTimes(start, finish, now = Date.now(), timeZone = TIMEZONE) {
   const clockValue = /^([01]\d|2[0-3]):[0-5]\d$/;
   if (!clockValue.test(start) || !clockValue.test(finish) || start === finish) return null;
-  const today = dcDate(now);
-  const todayFinishes = clockInstants(today, finish);
+  const today = dateAt(now, timeZone);
+  const todayFinishes = clockInstants(today, finish, timeZone);
   const completedAt = todayFinishes.find(at => at <= now)
-    ?? (finish > dcClock(now) ? clockInstants(previousDate(today), finish)[0] : undefined);
+    ?? (finish > clockAt(now, timeZone) ? clockInstants(previousDate(today), finish, timeZone)[0] : undefined);
   if (completedAt === undefined) return null;
 
-  const date = dcDate(completedAt);
+  const date = dateAt(completedAt, timeZone);
   const startDate = start > finish ? previousDate(date) : date;
-  const startedAt = clockInstants(date, start).find(at => at < completedAt)
-    ?? (startDate !== date ? clockInstants(startDate, start)[0] : undefined);
+  const startedAt = clockInstants(date, start, timeZone).find(at => at < completedAt)
+    ?? (startDate !== date ? clockInstants(startDate, start, timeZone)[0] : undefined);
   const minutes = (completedAt - startedAt) / minute;
-  return minutes > 0 && minutes <= 1440 ? { startedAt, completedAt, date, minutes } : null;
+  return minutes > 0 && minutes <= 1440 ? { startedAt, completedAt, date: dcDate(completedAt), minutes } : null;
 }
 
 export function validSession(session) {
@@ -53,8 +55,8 @@ export function validSession(session) {
     && (session.startedAt === undefined || (Number.isSafeInteger(session.startedAt) && session.startedAt > 0
       && session.completedAt - session.startedAt === session.minutes * minute));
 }
-export function daySessions(data, date) {
-  return Object.values(data.solarSessions || {}).filter(session => validSession(session) && session.date === date)
+export function savedSessions(data) {
+  return Object.values(data.solarSessions || {}).filter(validSession)
     .sort((a, b) => b.completedAt - a.completedAt);
 }
 export function sessionPatch(data, session) {
@@ -64,7 +66,7 @@ export function sessionPatch(data, session) {
     if (['date', 'startedAt', 'completedAt', 'percent', 'minutes', 'description'].some(key => existing[key] !== session[key])) throw new Error('Session changed.');
     return null;
   }
-  const sessions = [...daySessions(data, session.date), session];
+  const sessions = [...savedSessions(data).filter(item => item.date === session.date), session];
   return {
     solarSessions: { [session.id]: session },
     stamps: { solar: { [session.date]: true } },

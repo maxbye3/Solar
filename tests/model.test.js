@@ -72,3 +72,13 @@ test('elapsed minutes account for DC daylight saving transitions', () => {
   const fall = Date.parse('2026-11-01T09:00:00Z');
   assert.equal(exposureTimes('00:45', '01:15', fall).minutes, 90);
 });
+
+test('Cape Town times cross local midnight while calendar totals use the DC finish date', () => {
+  const now = Date.parse('2026-12-16T00:00:00Z');
+  assert.deepEqual(exposureTimes('23:30', '00:30', now, 'Africa/Johannesburg'), {
+    startedAt: Date.parse('2026-12-15T21:30:00Z'),
+    completedAt: Date.parse('2026-12-15T22:30:00Z'),
+    date: '2026-12-15',
+    minutes: 60,
+  });
+});

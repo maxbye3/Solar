@@ -1,14 +1,16 @@
-import { dcClock, dcDate, exposureTimes, daySessions, duration, weatherLabel, weatherSnapshot, validSession, TIMEZONE } from './model.js';
+import { clockAt, dateAt, exposureTimes, savedSessions, duration, weatherLabel, weatherSnapshot, validSession } from './model.js?v=3';
 
 const $ = id => document.getElementById(id);
 const pendingKey = 'solar-pending-session-v1';
 const weatherLocation = { latitude: '-33.9249', longitude: '18.4241', timezone: 'Africa/Johannesburg' };
 const weatherTime = new Intl.DateTimeFormat('en-ZA', { timeZone: weatherLocation.timezone, hour: '2-digit', minute: '2-digit' });
+const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const sessionTime = new Intl.DateTimeFormat('en-US', { timeZone: localZone, hour: 'numeric', minute: '2-digit' });
 let data = {}, weather = null, weatherBusy = false, cloud, saving = false;
+let selectedDate;
 let state = { signedIn: false, ready: false, busy: false, online: navigator.onLine, message: 'Connecting…' };
 let pending;
 try { const saved = JSON.parse(localStorage.getItem(pendingKey)); if (validSession(saved)) pending = saved; } catch { /* Keep the form available if browser storage is blocked. */ }
-const time = at => new Intl.DateTimeFormat('en-US', { timeZone: TIMEZONE, hour: 'numeric', minute: '2-digit' }).format(at);
 function renderControls() {
   const button = $('save-session');
   button.disabled = saving || state.busy || !cloud || !state.online;
@@ -19,16 +21,22 @@ function renderControls() {
   for (const input of document.querySelectorAll('#session-form input')) input.disabled = saving || Boolean(pending);
 }
 function renderData() {
-  const today = dcDate(), sessions = daySessions(data, today);
+  const today = dateAt(Date.now(), localZone);
+  const allSessions = savedSessions(data);
+  const latest = allSessions[0];
+  const date = selectedDate || (latest ? dateAt(latest.completedAt, localZone) : today);
+  const sessions = allSessions.filter(session => dateAt(session.completedAt, localZone) === date);
   $('today-card').hidden = !state.ready;
-  $('today-date').textContent = new Intl.DateTimeFormat('en-GB', { timeZone: TIMEZONE, day: 'numeric', month: 'short' }).format(Date.now());
+  $('today-title').textContent = date === today ? 'Today' : 'Sessions';
+  $('session-date').value = date;
+  $('session-date').max = today;
   $('today-charge').textContent = sessions.reduce((sum, item) => sum + item.percent, 0) + '%';
   $('today-duration').textContent = `${duration(sessions.reduce((sum, item) => sum + item.minutes, 0))} · ${sessions.length} session${sessions.length === 1 ? '' : 's'}`;
   $('sessions').replaceChildren(...sessions.map(session => {
     const li = document.createElement('li'), value = document.createElement('strong'), stamp = document.createElement('span'), detail = document.createElement('small');
     value.textContent = `${session.percent}% · ${duration(session.minutes)}`;
     stamp.textContent = session.startedAt === undefined
-      ? time(session.completedAt) : `${time(session.startedAt)}–${time(session.completedAt)}`;
+      ? sessionTime.format(session.completedAt) : `${sessionTime.format(session.startedAt)}–${sessionTime.format(session.completedAt)}`;
     detail.textContent = session.weather ? `${weatherLabel(session.weather)} · ${session.weather.cloud}% cloud` : 'Weather unavailable';
     li.append(value, stamp);
     if (session.description) {
@@ -40,11 +48,15 @@ function renderData() {
     return li;
   }));
 }
+$('session-date').addEventListener('change', event => {
+  if (event.target.validity.valid) selectedDate = event.target.value;
+  renderData();
+});
 function restorePending() {
   if (!pending) return;
   $('charge').value = pending.percent;
-  $('start-time').value = dcClock(pending.startedAt ?? pending.completedAt - pending.minutes * 60_000);
-  $('finish-time').value = dcClock(pending.completedAt);
+  $('start-time').value = clockAt(pending.startedAt ?? pending.completedAt - pending.minutes * 60_000, localZone);
+  $('finish-time').value = clockAt(pending.completedAt, localZone);
   $('description').value = pending.description ?? '';
   $('save-status').textContent = 'Session awaiting confirmation.';
 }
@@ -53,9 +65,11 @@ async function savePending() {
   saving = true; renderControls();
   try {
     if (await cloud.save(pending)) {
+      selectedDate = dateAt(pending.completedAt, localZone);
       pending = undefined;
       try { localStorage.removeItem(pendingKey); } catch { /* A server-confirmed session remains idempotent on retry. */ }
       $('session-form').reset();
+      renderData();
       $('save-status').textContent = 'Saved to calendar.';
     } else $('save-status').textContent = 'Session kept. Retry to confirm the save.';
   } finally { saving = false; renderControls(); }
@@ -69,7 +83,7 @@ $('session-form').addEventListener('submit', async event => {
   if (!pending) {
     const now = Date.now();
     const finish = $('finish-time');
-    const exposure = exposureTimes($('start-time').value, finish.value, now);
+    const exposure = exposureTimes($('start-time').value, finish.value, now, localZone);
     if (!exposure) {
       finish.setCustomValidity('Enter different, valid start and finish times for an exposure up to 24 hours.');
       finish.reportValidity();
@@ -109,7 +123,7 @@ setInterval(() => { renderData(); if (!document.hidden) void refreshWeather(); }
 restorePending(); renderControls(); void refreshWeather();
 async function loadCloud() {
   try {
-    const { connectCloud } = await import('./cloud.js');
+    const { connectCloud } = await import('./cloud.js?v=3');
     cloud = connectCloud({ onData(value) { data = value; renderData(); }, onStatus(value) {
       state = value; renderControls(); renderData();
       if (pending && state.signedIn && state.ready && state.online && !state.busy) queueMicrotask(savePending);
