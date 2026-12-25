@@ -29,13 +29,13 @@ function clockInstants(date, value, timeZone) {
   }))].filter(at => dateAt(at, timeZone) === date && clockAt(at, timeZone) === value).sort((a, b) => b - a);
 }
 
-export function exposureTimes(start, finish, now = Date.now(), timeZone = TIMEZONE) {
+export function exposureTimes(start, finish, now = Date.now(), timeZone = TIMEZONE, finishDate) {
   const clockValue = /^([01]\d|2[0-3]):[0-5]\d$/;
   if (!clockValue.test(start) || !clockValue.test(finish) || start === finish) return null;
   const today = dateAt(now, timeZone);
-  const todayFinishes = clockInstants(today, finish, timeZone);
+  const todayFinishes = clockInstants(finishDate ?? today, finish, timeZone);
   const completedAt = todayFinishes.find(at => at <= now)
-    ?? (finish > clockAt(now, timeZone) ? clockInstants(previousDate(today), finish, timeZone)[0] : undefined);
+    ?? (!finishDate && finish > clockAt(now, timeZone) ? clockInstants(previousDate(today), finish, timeZone)[0] : undefined);
   if (completedAt === undefined) return null;
 
   const date = dateAt(completedAt, timeZone);
@@ -59,22 +59,54 @@ export function savedSessions(data) {
   return Object.values(data.solarSessions || {}).filter(validSession)
     .sort((a, b) => b.completedAt - a.completedAt);
 }
+export function sameSession(a, b) {
+  return Boolean(a && b && ['id', 'date', 'startedAt', 'completedAt', 'percent', 'minutes', 'description']
+    .every(key => a[key] === b[key]));
+}
+
+function sessionTotals(sessions) {
+  return {
+    solarPercent: sessions.reduce((sum, item) => sum + item.percent, 0),
+    solarMinutes: sessions.reduce((sum, item) => sum + item.minutes, 0),
+    solarSessions: sessions.length,
+  };
+}
+
 export function sessionPatch(data, session) {
   if (!validSession(session)) throw new Error('Invalid charging session.');
   const existing = data.solarSessions?.[session.id];
   if (existing) {
-    if (['date', 'startedAt', 'completedAt', 'percent', 'minutes', 'description'].some(key => existing[key] !== session[key])) throw new Error('Session changed.');
+    if (!sameSession(existing, session)) throw new Error('Session changed.');
     return null;
   }
   const sessions = [...savedSessions(data).filter(item => item.date === session.date), session];
   return {
     solarSessions: { [session.id]: session },
     stamps: { solar: { [session.date]: true } },
-    dailyCounts: { [session.date]: {
-      solarPercent: sessions.reduce((sum, item) => sum + item.percent, 0),
-      solarMinutes: sessions.reduce((sum, item) => sum + item.minutes, 0),
-      solarSessions: sessions.length,
-    } },
+    dailyCounts: { [session.date]: sessionTotals(sessions) },
+  };
+}
+
+export function sessionChangePatch(data, original, replacement, deleted) {
+  if (!validSession(original) || (replacement && (!validSession(replacement) || replacement.id !== original.id))) {
+    throw new Error('Invalid charging session.');
+  }
+  const current = data.solarSessions?.[original.id];
+  if (replacement ? sameSession(current, replacement) : !current) return null;
+  if (!sameSession(current, original)) throw new Error('Session changed.');
+
+  const remaining = savedSessions(data).filter(item => item.id !== original.id);
+  if (replacement) remaining.push(replacement);
+  const stamps = {}, dailyCounts = {};
+  for (const date of new Set([original.date, replacement?.date ?? original.date])) {
+    const sessions = remaining.filter(item => item.date === date);
+    stamps[date] = sessions.length ? true : deleted;
+    dailyCounts[date] = sessionTotals(sessions);
+  }
+  return {
+    solarSessions: { [original.id]: replacement ?? deleted },
+    stamps: { solar: stamps },
+    dailyCounts,
   };
 }
 export function duration(minutes) {

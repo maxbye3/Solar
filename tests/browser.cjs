@@ -11,7 +11,7 @@ const modules={
  export const onAuthStateChanged=(_,fn)=>{window.testAuthChanged=fn;queueMicrotask(()=>fn(window.testAuth.currentUser));};
  export const signInWithPopup=async()=>{window.testAuth.currentUser=${JSON.stringify(owner)};await window.testAuthChanged(window.testAuth.currentUser);};
  export const signOut=async()=>{window.testAuth.currentUser=null;await window.testAuthChanged(null);};`,
- 'firebase-firestore.js':`export const getFirestore=()=>({}),doc=(_,a,b)=>[a,b],serverTimestamp=()=>0,deleteField=()=>undefined;
+ 'firebase-firestore.js':`export const getFirestore=()=>({}),doc=(_,a,b)=>[a,b],serverTimestamp=()=>0,deleteField=()=>({deleteField:true});
  export const setDoc=()=>{throw Error('Unexpected setDoc');};
  const snapshot=async ref=>{const result=await window.testRead(ref);if(result.denied)throw {code:'permission-denied'};return {data:()=>result.data,version:result.version,metadata:{fromCache:false,hasPendingWrites:false}};};
  export const getDocFromServer=snapshot;
@@ -23,7 +23,7 @@ const modules={
  };
  export const runTransaction=async(_,fn)=>{for(let attempt=0;attempt<10;attempt++){let saved,patch,ref;await fn({get:async target=>{ref=target;saved=await snapshot(target);return saved;},set:(target,value)=>{ref=target;patch=value;},update:()=>{}});if(!patch)return;const result=await window.testCommit({version:saved.version,patch,ref});if(result.denied)throw {code:'permission-denied'};if(result.saved)return;}throw Error('Conflict');};`
 };
-const merge=(a,b)=>{for(const[k,v]of Object.entries(b)){if(v&&typeof v==='object'&&!Array.isArray(v))a[k]=merge(a[k]||{},v);else a[k]=v;}return a;};
+const merge=(a,b)=>{for(const[k,v]of Object.entries(b)){if(v?.deleteField===true)delete a[k];else if(v&&typeof v==='object'&&!Array.isArray(v))a[k]=merge(a[k]||{},v);else a[k]=v;}return a;};
 function database(){return {data:{stamps:{kanji:{'2026-12-15':true}},dailyCounts:{'2026-12-15':{kanji:8}},capsules:{bestStreak:7}},version:0,writes:0,denied:false,failConfirmation:false,denyReadOnce:false};}
 async function setup(browser,db,{user=owner,weatherFails=false,path='/solar/',timezone='America/New_York'}={}){
  const context=await browser.newContext({viewport:{width:390,height:844},timezoneId:timezone});
@@ -135,6 +135,31 @@ async function submit(page, percent, minutes) {
   assert.equal(await travel.page.locator('#today-charge').textContent(),'25%');
   await travel.page.fill('#session-date','2026-12-14');
   assert.equal(await travel.page.locator('#today-charge').textContent(),'10%');
+  await travel.page.fill('#session-date','2026-12-15');
+  await travel.page.getByRole('button',{name:'Edit',exact:true}).click();
+  assert.equal(await travel.page.locator('#edit-finish').inputValue(),'19:00');
+  await travel.page.fill('#edit-description','Tilted on the patio');
+  await travel.page.fill('#edit-charge','35');
+  await travel.page.fill('#edit-date','2026-12-14');
+  await travel.page.getByRole('button',{name:'Save changes'}).click();
+  await travel.page.getByText('Session updated.',{exact:true}).waitFor();
+  assert.equal(await travel.page.locator('#session-date').inputValue(),'2026-12-14');
+  await travel.page.getByText('Tilted on the patio',{exact:true}).waitFor();
+  assert.equal(travelDb.data.dailyCounts['2026-12-14'].solarPercent,45);
+  assert.equal(travelDb.data.dailyCounts['2026-12-15'].solarSessions,0);
+  assert.equal(travelDb.data.stamps.solar['2026-12-15'],undefined);
+  assert.equal(travelDb.data.dailyCounts['2026-12-15'].kanji,8);
+  await travel.page.reload();
+  const revised = travel.page.locator('#sessions li').filter({hasText:'Tilted on the patio'});
+  await revised.getByRole('button',{name:'Delete'}).waitFor();
+  travel.page.once('dialog',dialog=>dialog.dismiss());
+  await revised.getByRole('button',{name:'Delete'}).click();
+  assert.equal(travelDb.data.dailyCounts['2026-12-14'].solarSessions,2);
+  travel.page.once('dialog',dialog=>dialog.accept());
+  await revised.getByRole('button',{name:'Delete'}).click();
+  await travel.page.getByText('Session deleted.',{exact:true}).waitFor();
+  assert.equal(travelDb.data.solarSessions[newSession.id],undefined);
+  assert.equal(travelDb.data.dailyCounts['2026-12-14'].solarPercent,10);
   await travel.context.close();
   console.log('PASS: a Cape Town session appears on its local finish date and earlier sessions remain visible.');
 

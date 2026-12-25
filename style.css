@@ -46,3 +46,14 @@ footer { display:flex; align-items:center; flex-wrap:wrap; gap:12px; color:var(-
 footer button { min-height:44px; padding:0; background:none; border:0; color:var(--teal-dark); text-decoration:underline; text-underline-offset:3px; }
 [hidden] { display:none!important; }
 @media(max-width:350px) { .shell { width:calc(100% - 24px); padding-top:16px; } .weather-card,.form-card,.today-card { padding:16px; } .weather-condition { font-size:22px; } }
+
+.session-actions { grid-column:1 / -1; display:flex; gap:8px; justify-content:flex-end; }
+.session-actions button { min-height:44px; padding:8px 12px; border:1px solid var(--line); border-radius:8px; color:var(--ink); background:white; }
+.session-actions button:disabled { opacity:.55; }
+.session-actions button[data-action="delete"] { color:#a32626; }
+#edit-session { width:min(440px,calc(100% - 24px)); padding:20px; border:1px solid var(--line); border-radius:16px; color:var(--ink); }
+#edit-session::backdrop { background:#17252f88; }
+#edit-fields { display:grid; gap:12px; margin:0 0 16px; }
+#edit-fields input { display:block; margin-top:6px; min-height:44px; padding:8px; font-size:16px; }
+#edit-feedback,#session-feedback { margin:8px 0; }
+#edit-feedback:empty,#session-feedback:empty { display:none; }

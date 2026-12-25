@@ -1,4 +1,4 @@
-import { clockAt, dateAt, exposureTimes, savedSessions, duration, weatherLabel, weatherSnapshot, validSession } from './model.js?v=3';
+import { clockAt, dateAt, exposureTimes, savedSessions, duration, weatherLabel, weatherSnapshot, validSession } from './model.js?v=4';
 
 const $ = id => document.getElementById(id);
 const pendingKey = 'solar-pending-session-v1';
@@ -7,17 +7,25 @@ const weatherTime = new Intl.DateTimeFormat('en-ZA', { timeZone: weatherLocation
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const sessionTime = new Intl.DateTimeFormat('en-US', { timeZone: localZone, hour: 'numeric', minute: '2-digit' });
 let data = {}, weather = null, weatherBusy = false, cloud, saving = false;
-let selectedDate;
+let selectedDate, editing;
+let changing = false;
 let state = { signedIn: false, ready: false, busy: false, online: navigator.onLine, message: 'Connecting…' };
 let pending;
 try { const saved = JSON.parse(localStorage.getItem(pendingKey)); if (validSession(saved)) pending = saved; } catch { /* Keep the form available if browser storage is blocked. */ }
+function canChange() {
+  return cloud && state.signedIn && state.ready && state.online && !state.busy && !saving && !pending && !changing;
+}
 function renderControls() {
   const button = $('save-session');
-  button.disabled = saving || state.busy || !cloud || !state.online;
+  button.disabled = changing || saving || state.busy || !cloud || !state.online;
   button.textContent = saving || state.busy ? 'Saving…' : !state.signedIn ? 'Sign in to save' : !state.ready ? 'Reconnect' : pending ? 'Retry session' : 'Save session';
   $('owner-login').textContent = state.signedIn ? 'sign out' : 'I am max';
   $('owner-login').disabled = saving || state.busy || !cloud;
   $('cloud-status').textContent = state.message;
+  $('edit-fields').disabled = changing;
+  $('save-edit').disabled = !canChange();
+  $('cancel-edit').disabled = changing;
+  for (const action of $('sessions').querySelectorAll('button')) action.disabled = !canChange();
   for (const input of document.querySelectorAll('#session-form input')) input.disabled = saving || Boolean(pending);
 }
 function renderData() {
@@ -45,6 +53,20 @@ function renderData() {
       li.append(description);
     }
     li.append(detail);
+    if (state.signedIn) {
+      const actions = document.createElement('div');
+      actions.className = 'session-actions';
+      for (const [label, action, handler] of [['Edit', 'edit', openEdit], ['Delete', 'delete', deleteSession]]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.dataset.action = action;
+        button.disabled = !canChange();
+        button.addEventListener('click', () => handler(session));
+        actions.append(button);
+      }
+      li.append(actions);
+    }
     return li;
   }));
 }
@@ -52,6 +74,62 @@ $('session-date').addEventListener('change', event => {
   if (event.target.validity.valid) selectedDate = event.target.value;
   renderData();
 });
+function openEdit(session) {
+  if (!canChange()) return;
+  editing = session;
+  $('edit-charge').value = session.percent;
+  $('edit-date').value = dateAt(session.completedAt, localZone);
+  $('edit-date').max = dateAt(Date.now(), localZone);
+  $('edit-start').value = clockAt(session.startedAt ?? session.completedAt - session.minutes * 60_000, localZone);
+  $('edit-finish').value = clockAt(session.completedAt, localZone);
+  $('edit-description').value = session.description ?? '';
+  $('edit-finish').setCustomValidity('');
+  $('edit-feedback').textContent = '';
+  $('edit-session').showModal();
+}
+$('cancel-edit').addEventListener('click', () => $('edit-session').close());
+$('edit-session').addEventListener('cancel', event => { if (changing) event.preventDefault(); });
+for (const id of ['edit-date', 'edit-start', 'edit-finish']) {
+  $(id).addEventListener('input', () => $('edit-finish').setCustomValidity(''));
+}
+async function changeSession(original, replacement) {
+  changing = true; renderControls();
+  try {
+    return await cloud.change(original, replacement);
+  } finally { changing = false; renderControls(); }
+}
+$('edit-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!canChange() || !editing) return;
+  const original = editing;
+  const date = $('edit-date').value;
+  const start = $('edit-start').value;
+  const finish = $('edit-finish');
+  const originalStart = original.startedAt ?? original.completedAt - original.minutes * 60_000;
+  const timesUnchanged = date === dateAt(original.completedAt, localZone)
+    && start === clockAt(originalStart, localZone) && finish.value === clockAt(original.completedAt, localZone);
+  const exposure = timesUnchanged ? {} : exposureTimes(start, finish.value, Date.now(), localZone, date);
+  if (!exposure) {
+    finish.setCustomValidity('Enter valid times for a completed exposure up to 24 hours.');
+    finish.reportValidity();
+    return;
+  }
+  const replacement = { ...original, ...exposure, percent: Number($('edit-charge').value),
+    description: $('edit-description').value.trim() };
+  if (!await changeSession(original, replacement)) {
+    $('edit-feedback').textContent = state.message || 'Could not confirm the edit. Try again.';
+    return;
+  }
+  selectedDate = dateAt(replacement.completedAt, localZone);
+  $('edit-session').close();
+  renderData();
+  $('session-feedback').textContent = 'Session updated.';
+});
+async function deleteSession(session) {
+  if (!canChange() || !window.confirm('Delete this charging session?')) return;
+  $('session-feedback').textContent = await changeSession(session, null)
+    ? 'Session deleted.' : state.message || 'Could not confirm deletion. Try again.';
+}
 function restorePending() {
   if (!pending) return;
   $('charge').value = pending.percent;
@@ -123,7 +201,7 @@ setInterval(() => { renderData(); if (!document.hidden) void refreshWeather(); }
 restorePending(); renderControls(); void refreshWeather();
 async function loadCloud() {
   try {
-    const { connectCloud } = await import('./cloud.js?v=3');
+    const { connectCloud } = await import('./cloud.js?v=4');
     cloud = connectCloud({ onData(value) { data = value; renderData(); }, onStatus(value) {
       state = value; renderControls(); renderData();
       if (pending && state.signedIn && state.ready && state.online && !state.busy) queueMicrotask(savePending);
