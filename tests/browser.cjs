@@ -12,16 +12,22 @@ const modules={
  export const signInWithPopup=async()=>{window.testAuth.currentUser=${JSON.stringify(owner)};await window.testAuthChanged(window.testAuth.currentUser);};
  export const signOut=async()=>{window.testAuth.currentUser=null;await window.testAuthChanged(null);};`,
  'firebase-firestore.js':`export const getFirestore=()=>({}),doc=(_,a,b)=>[a,b],serverTimestamp=()=>0,deleteField=()=>undefined;
+ export const setDoc=()=>{throw Error('Unexpected setDoc');};
  const snapshot=async ref=>{const result=await window.testRead(ref);if(result.denied)throw {code:'permission-denied'};return {data:()=>result.data,version:result.version,metadata:{fromCache:false,hasPendingWrites:false}};};
  export const getDocFromServer=snapshot;
  const callbacks=new Map();window.testRefresh=async()=>{for(const [ref,fn]of callbacks)fn(await snapshot(ref));};
- export const onSnapshot=(ref,opts,fn)=>{callbacks.set(ref,fn);return()=>callbacks.delete(ref);};
+ export const onSnapshot=(ref,opts,fn,onError)=>{
+  callbacks.set(ref,fn);
+  snapshot(ref).then(value=>{if(callbacks.has(ref))fn(value);},error=>{if(callbacks.has(ref))onError(error);});
+  return()=>callbacks.delete(ref);
+ };
  export const runTransaction=async(_,fn)=>{for(let attempt=0;attempt<10;attempt++){let saved,patch,ref;await fn({get:async target=>{ref=target;saved=await snapshot(target);return saved;},set:(target,value)=>{ref=target;patch=value;},update:()=>{}});if(!patch)return;const result=await window.testCommit({version:saved.version,patch,ref});if(result.denied)throw {code:'permission-denied'};if(result.saved)return;}throw Error('Conflict');};`
 };
 const merge=(a,b)=>{for(const[k,v]of Object.entries(b)){if(v&&typeof v==='object'&&!Array.isArray(v))a[k]=merge(a[k]||{},v);else a[k]=v;}return a;};
 function database(){return {data:{stamps:{kanji:{'2026-12-15':true}},dailyCounts:{'2026-12-15':{kanji:8}},capsules:{bestStreak:7}},version:0,writes:0,denied:false,failConfirmation:false,denyReadOnce:false};}
 async function setup(browser,db,{user=owner,weatherFails=false,path='/solar/',timezone='Europe/London'}={}){
  const context=await browser.newContext({viewport:{width:390,height:844},timezoneId:timezone});
+ const weatherRequests=[];
  await context.exposeBinding('testRead',(_,[collection,id])=>{
   if(db.denyReadOnce){db.denyReadOnce=false;return {denied:true};}
   return {data:collection==='sharedTodos'?{items:[]}:id==='diary'?{}:structuredClone(db.data),version:db.version};
@@ -34,13 +40,16 @@ async function setup(browser,db,{user=owner,weatherFails=false,path='/solar/',ti
  });
  await context.addInitScript(user=>window.testAuth={currentUser:user},user);
  await context.route('https://www.gstatic.com/firebasejs/**',r=>r.fulfill({contentType:'text/javascript',body:modules[r.request().url().split('/').pop()]||''}));
- await context.route('https://api.open-meteo.com/**',r=>weatherFails?r.fulfill({status:503,body:'Unavailable'}):r.fulfill({contentType:'application/json',body:JSON.stringify({current:{time:at/1000,interval:900,temperature_2m:15.5,weather_code:63,cloud_cover:100,precipitation:.9}})}));
+ await context.route('https://api.open-meteo.com/**',r=>{
+  weatherRequests.push(new URL(r.request().url()).searchParams);
+  return weatherFails?r.fulfill({status:503,body:'Unavailable'}):r.fulfill({contentType:'application/json',body:JSON.stringify({current:{time:at/1000,interval:900,temperature_2m:15.5,weather_code:63,cloud_cover:100,precipitation:.9}})});
+ });
  const page=await context.newPage(),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.clock.setFixedTime(new Date(at));
  await page.goto(root+path,{waitUntil:'domcontentloaded'});
  if(path==='/solar/')await page.waitForFunction(()=>document.querySelector('#save-session').textContent!=='Connecting…'&&document.querySelector('#cloud-status').textContent!=='Connecting…');
- return {page,context,errors};
+ return {page,context,errors,weatherRequests};
 }
 async function fillSession(page, percent, minutes = 120) {
  await page.fill('#charge', String(percent));
@@ -58,16 +67,26 @@ async function submit(page, percent, minutes) {
  try{
   const db=database(),app=await setup(browser,db),p=app.page;
   await p.waitForFunction(()=>document.querySelector('#weather-condition').textContent==='Overcast · Rain');
+  assert.equal(await p.locator('#weather-title').textContent(),'Cape Town, South Africa');
+  assert.equal(await p.locator('#weather-time').textContent(),'Updated 20:00 SAST');
+  assert.equal(app.weatherRequests[0].get('latitude'),'-33.9249');
+  assert.equal(app.weatherRequests[0].get('longitude'),'18.4241');
+  assert.equal(app.weatherRequests[0].get('timezone'),'Africa/Johannesburg');
   assert.match(await p.locator('#weather-detail').textContent(),/100% cloud/);assert.equal(db.writes,0);
   await fillSession(p, 20, 0);
   await p.click('#save-session');
   assert.equal(db.writes, 0);
   assert.match(await p.locator('#finish-time').evaluate(n=>n.validationMessage), /exposure/);
+  const description='Panel flat on the patio';
+  await p.fill('#description',` ${description} `);
   await submit(p,20);
   assert.equal(db.writes,1);assert.equal(db.data.dailyCounts['2026-12-15'].solarMinutes,120);
   assert.equal(db.data.dailyCounts['2026-12-15'].solarPercent,20);
   const [saved] = Object.values(db.data.solarSessions);
   assert.equal(saved.weather.cloud, 100);
+  assert.equal(saved.description,description);
+  assert.equal(await p.locator('#sessions li p').textContent(),description);
+  assert.equal(await p.locator('#description').inputValue(),'');
   assert.equal(saved.startedAt, Date.parse('2026-12-15T16:00:00Z'));
   assert.equal(saved.completedAt, at);
   assert.equal(await p.locator('#sessions li span').textContent(), '11:00 AM–1:00 PM');
@@ -85,6 +104,7 @@ async function submit(page, percent, minutes) {
   }
   await p.setViewportSize({width:390,height:844});await p.screenshot({path:'.checks/solar-mobile.png',fullPage:true});
   await p.reload();await p.waitForFunction(()=>document.querySelector('#today-charge').textContent==='125%');assert.equal(db.writes,4);
+  assert.equal(await p.locator('#sessions li p').textContent(),description);
   const cal=await setup(browser,db,{user:null,path:'/cal/'}),c=cal.page,cell=c.locator('[data-date="2026-12-15"]');
   await cell.locator('.stamp-solar').waitFor();
   assert.equal(await cell.locator('.stamp-solar').count(),1);assert.match(await cell.getAttribute('aria-label'),/125% charge · 4 h/);
@@ -100,12 +120,18 @@ async function submit(page, percent, minutes) {
   console.log('PASS: mobile form, weather snapshot, cumulative sessions above 100%, concurrent devices, reload, preserved stamps/counts/capsules, calendar month/week/day and shortcut placement.');
 
   const failed=database(),retry=await setup(browser,failed);failed.denied=true;
+  await retry.page.fill('#description','Panel tilted toward the sun');
   await fillSession(retry.page, 20);await retry.page.click('#save-session');
   await retry.page.waitForFunction(()=>document.querySelector('#save-session').textContent==='Retry session');
   assert.equal(failed.writes,0);assert.equal(await retry.page.locator('#today-charge').textContent(),'0%');
   assert.ok(await retry.page.evaluate(()=>localStorage.getItem('solar-pending-session-v1')));
+  await retry.page.reload();
+  await retry.page.waitForFunction(()=>document.querySelector('#save-session').textContent==='Retry session');
+  assert.equal(await retry.page.locator('#description').inputValue(),'Panel tilted toward the sun');
   failed.denied=false;await retry.page.click('#save-session');await retry.page.waitForFunction(()=>document.querySelector('#save-status').textContent==='Saved to calendar.');
-  assert.equal(failed.writes,1);await retry.context.close();
+  assert.equal(failed.writes,1);
+  assert.equal(Object.values(failed.data.solarSessions)[0].description,'Panel tilted toward the sun');
+  await retry.context.close();
 
   const ambiguous=database();ambiguous.failConfirmation=true;
   const recovered=await setup(browser,ambiguous);await fillSession(recovered.page, 20);await recovered.page.click('#save-session');

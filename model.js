@@ -49,6 +49,7 @@ export function validSession(session) {
     && session.date === dcDate(session.completedAt)
     && Number.isInteger(session.percent) && session.percent >= 0 && session.percent <= 100
     && Number.isInteger(session.minutes) && session.minutes > 0 && session.minutes <= 1440
+    && (session.description === undefined || (typeof session.description === 'string' && session.description.length <= 500))
     && (session.startedAt === undefined || (Number.isSafeInteger(session.startedAt) && session.startedAt > 0
       && session.completedAt - session.startedAt === session.minutes * minute));
 }
@@ -60,7 +61,7 @@ export function sessionPatch(data, session) {
   if (!validSession(session)) throw new Error('Invalid charging session.');
   const existing = data.solarSessions?.[session.id];
   if (existing) {
-    if (['date', 'startedAt', 'completedAt', 'percent', 'minutes'].some(key => existing[key] !== session[key])) throw new Error('Session changed.');
+    if (['date', 'startedAt', 'completedAt', 'percent', 'minutes', 'description'].some(key => existing[key] !== session[key])) throw new Error('Session changed.');
     return null;
   }
   const sessions = [...daySessions(data, session.date), session];

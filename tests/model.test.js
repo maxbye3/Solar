@@ -11,15 +11,18 @@ function merge(target, patch) {
 }
 test('cumulative sessions deduplicate retries and preserve calendar fields', () => {
   const data = { stamps:{kanji:{'2026-12-15':true}}, dailyCounts:{'2026-12-15':{kanji:8}}, capsules:{bestStreak:14}, journalEntries:{'2026-12-14':'Keep'} };
-  merge(data, sessionPatch(data, session()));
-  assert.equal(sessionPatch(data, session()), null);
+  const described = { ...session(), description: 'Panel flat on the patio' };
+  merge(data, sessionPatch(data, described));
+  assert.equal(data.solarSessions.one.description, described.description);
+  assert.equal(sessionPatch(data, described), null);
+  assert.throws(() => sessionPatch(data, { ...described, description: 'Panel on the roof' }), /changed/);
   merge(data, sessionPatch(data, session('two', 95, 30)));
   assert.deepEqual(data.dailyCounts['2026-12-15'], { kanji:8, solarPercent:115, solarMinutes:150, solarSessions:2 });
   assert.equal(data.stamps.solar['2026-12-15'], true);
   assert.equal(data.stamps.kanji['2026-12-15'], true);
   assert.equal(data.capsules.bestStreak, 14);
   assert.equal(data.journalEntries['2026-12-14'], 'Keep');
-  assert.throws(() => sessionPatch(data, session('one', 30)), /changed/);
+  assert.throws(() => sessionPatch(data, { ...described, percent: 30 }), /changed/);
 });
 test('zero gain is valid, invalid values are rejected, and days stay separate', () => {
   assert.equal(validSession(session('zero', 0)), true);

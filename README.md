@@ -2,7 +2,7 @@
 
 Production: https://maxbye.co/solar/. Static files from `maxbye3/Solar` are packaged by `maxbye3/max-game`'s Deploy game workflow.
 
-Mobile charging log with percentage gained (0–100 per session), start and finish clock times in Washington, DC, and automatic Washington, DC weather from Open-Meteo. The weather snapshot is the current observation when the session is logged, not an average over the exposure. Weather errors never prevent logging. DC dates use America/New_York, including daylight saving time. The form uses the most recent occurrence of the finish time and supports sessions that span midnight. The calendar uses the DC finish date.
+Mobile charging log with percentage gained (0–100 per session), start and finish clock times in Washington, DC, and an optional description for placement or setup notes. Open-Meteo provides current weather for Cape Town, South Africa. Sessions save the current weather snapshot at the time of logging. Weather errors never prevent logging. DC dates use America/New_York, including daylight saving time. The form uses the most recent occurrence of the finish time and supports sessions that span midnight. The calendar uses the DC finish date.
 
 Uses the calendar's existing Firebase project and owner authentication. Saves a unique `solarSessions` entry, `stamps.solar.<date>`, and cumulative `dailyCounts.<date>.solarPercent`, `solarMinutes`, and `solarSessions` in one transaction on `calendar/calendar`. Transactions recompute that day's totals from saved sessions, preserve unrelated data, and deduplicate retries. Multiple sessions can exceed 100% cumulatively. Zero-gain sessions are valid.
 

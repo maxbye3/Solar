@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#34495e">
   <title>Solar</title>
   <link rel="icon" href="assets/solar.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=1">
-  <script type="module" src="app.js?v=1"></script>
+  <link rel="stylesheet" href="style.css?v=2">
+  <script type="module" src="app.js?v=2"></script>
 <link rel="stylesheet" href="app-switcher.css">
 </head>
 <body>
@@ -21,8 +21,8 @@
 
   <main class="shell">
     <h1><img src="assets/solar.svg" alt="" width="36" height="36">Solar</h1>
-    <section class="weather-card" aria-label="Washington, DC weather">
-      <div class="section-heading"><h2>Washington, DC</h2><button id="refresh-weather" class="icon-button" type="button" aria-label="Refresh weather" title="Refresh weather">↻</button></div>
+    <section class="weather-card" aria-labelledby="weather-title">
+      <div class="section-heading"><h2 id="weather-title">Cape Town, South Africa</h2><button id="refresh-weather" class="icon-button" type="button" aria-label="Refresh weather" title="Refresh weather">↻</button></div>
       <p id="weather-condition" class="weather-condition" role="status">Loading weather…</p>
       <p id="weather-detail" class="muted"></p>
       <div class="weather-meta"><span id="weather-time"></span><a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></div>
@@ -39,6 +39,9 @@
             <label for="finish-time">Finish time<input id="finish-time" name="finish-time" type="time" required></label>
           </div>
         </fieldset>
+        <label class="description-field" for="description">Description (optional)
+          <input id="description" name="description" type="text" maxlength="500" placeholder="e.g. Panel flat on the patio">
+        </label>
         <button id="save-session" class="primary" type="submit" disabled>Connecting…</button>
         <p id="save-status" role="status" aria-live="polite"></p>
       </form>
